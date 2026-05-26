@@ -19,7 +19,7 @@
   --nav-h:64px;--radius:14px;
 }
 *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
-html,body{height:100%;overscroll-behavior:none}
+html{height:100%}body{min-height:100%;overscroll-behavior-y:none}
 body{background:var(--bg);color:var(--text);font-family:-apple-system,'Segoe UI',system-ui,sans-serif;font-size:15px;line-height:1.5;padding-bottom:calc(var(--nav-h) + 24px)}
 
 header{background:var(--surface);border-bottom:1px solid var(--border);position:sticky;top:0;z-index:90;height:48px;display:flex;align-items:center;padding:0 16px;box-shadow:var(--shadow)}
@@ -1934,6 +1934,4 @@ renderSchedule();
       <button class="btn-ghost" onclick="closeBlockDay()">Anuluj</button>
     </div>
   </div>
-</div>
-</body>
-</html>
+</di
