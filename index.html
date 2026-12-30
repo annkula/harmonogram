@@ -660,7 +660,7 @@ var bPeriod='week',bOffset=0,bPatTab=null;
 
 /* ══ HELPERS ═════════════════════════════════════════════════════ */
 function isWorkDay(d){var d2=new Date(d),day=d2.getDay();return day===3||day===4;}
-function toISO(d){return d.toISOString().split('T')[0];}
+function toISO(d){var m=d.getMonth()+1,dd=d.getDate();return d.getFullYear()+'-'+(m<10?'0':'')+m+'-'+(dd<10?'0':'')+dd;}
 function todayISO(){return toISO(new Date());}
 function getDayName(ds){return new Date(ds).toLocaleDateString('pl-PL',{weekday:'long'});}
 function fmtShort(ds){return new Date(ds).toLocaleDateString('pl-PL',{day:'numeric',month:'short'});}
@@ -1353,7 +1353,7 @@ function qPaid(key){
 
 /* ══ EKSPORT / IMPORT ════════════════════════════════════════════ */
 function exportData(){
-  var ts=new Date().toISOString().slice(0,10);
+  var ts=todayISO();
   var blob=new Blob([JSON.stringify(DB,null,2)],{type:'application/json'});
   var url=URL.createObjectURL(blob);
   var a=document.createElement('a');a.href=url;a.download='gabinet-kopia-'+ts+'.json';
@@ -1712,25 +1712,26 @@ function renderPatientsPreview(){
 
   // Collect all paid entries grouped by month
   var byMonth={};
-  var totalAll=0;
+  var totalAll=0,totCash=0,totBlik=0,totOther=0;
   Object.keys(DB.appointments).forEach(function(k){
     var a=DB.appointments[k];
     if(!inR(k)||a.vstatus!=='done'||!a.paid) return;
     var date=k.split('_')[0];
     var ym=date.slice(0,7);
     if(!byMonth[ym]) byMonth[ym]=[];
-    byMonth[ym].push({date:date,name:a.name,amount:a.price||getDefaultPrice()});
-    totalAll+=a.price||getDefaultPrice();
+    var amt=a.price||getDefaultPrice();
+    byMonth[ym].push({date:date,name:a.name,amount:amt,method:a.payMethod||null});
+    totalAll+=amt;
+    if(a.payMethod==='cash') totCash+=amt; else if(a.payMethod==='blik') totBlik+=amt; else totOther+=amt;
   });
 
   // Build months list in range order
   var months=[];
-  var cur=new Date(r.from+' 00:00');
-  var dEnd=new Date(r.to+' 00:00');
-  while(cur<=dEnd){
-    var ym=toISO(cur).slice(0,7);
-    if(months.indexOf(ym)<0) months.push(ym);
-    cur.setMonth(cur.getMonth()+1);
+  var fy=parseInt(r.from.slice(0,4),10),fm=parseInt(r.from.slice(5,7),10);
+  var ty=parseInt(r.to.slice(0,4),10),tm=parseInt(r.to.slice(5,7),10);
+  while(fy<ty||(fy===ty&&fm<=tm)){
+    months.push(fy+'-'+(fm<10?'0':'')+fm);
+    fm++; if(fm>12){fm=1;fy++;}
   }
 
   var html=getPrintHeader('Wpłaty pacjentów',periodLabel);
@@ -1744,10 +1745,11 @@ function renderPatientsPreview(){
       var entries=byMonth[ym];
       if(!entries||!entries.length) return;
       entries.sort(function(a,b){return a.date.localeCompare(b.date)||a.name.localeCompare(b.name,'pl');});
-      var mDate=new Date(ym+'-01');
-      var mLabel=MONTH_NAMES[mDate.getMonth()]+' '+mDate.getFullYear();
+      var mLabel=MONTH_NAMES[parseInt(ym.slice(5,7),10)-1]+' '+ym.slice(0,4);
       var mTotal=entries.reduce(function(s,e){return s+e.amount;},0);
-      monthTotals.push({label:mLabel,total:mTotal});
+      var mCash=0,mBlik=0,mOther=0;
+      entries.forEach(function(e){if(e.method==='cash')mCash+=e.amount;else if(e.method==='blik')mBlik+=e.amount;else mOther+=e.amount;});
+      monthTotals.push({label:mLabel,total:mTotal,cash:mCash,blik:mBlik,other:mOther});
 
       html+='<div class="print-period">'+mLabel+'</div>';
       entries.forEach(function(e){
@@ -1757,20 +1759,28 @@ function renderPatientsPreview(){
         html+='<div class="print-row">'
           +'<span class="label">'+dateStr+'</span>'
           +'<span style="flex:1;padding:0 8px;color:#2a2418">'+e.name+'</span>'
+          +'<span style="width:70px;color:#6b5f45;font-size:.9em">'+(e.method==='cash'?'gotówka':e.method==='blik'?'BLIK':'—')+'</span>'
           +'<span class="val grn">'+e.amount+' zł</span>'
           +'</div>';
       });
       html+='<div class="print-row" style="font-weight:600;background:#f0f8ee">'
         +'<span class="label">Suma '+mLabel+'</span>'
         +'<span class="val grn">'+mTotal+' zł</span>'
-        +'</div>';
+        +'</div>'
+        +'<div class="print-row"><span class="label">w tym gotówka</span><span class="val">'+mCash+' zł</span></div>'
+        +'<div class="print-row"><span class="label">w tym BLIK</span><span class="val">'+mBlik+' zł</span></div>'
+        +(mOther?'<div class="print-row"><span class="label">w tym forma nieokreślona</span><span class="val">'+mOther+' zł</span></div>':'');
     });
 
     // Final summary
     html+='<div class="print-period" style="margin-top:20px">Podsumowanie</div>';
     monthTotals.forEach(function(m){
-      html+='<div class="print-row"><span class="label">'+m.label+'</span><span class="val grn">'+m.total+' zł</span></div>';
+      html+='<div class="print-row"><span class="label">'+m.label+'</span><span style="flex:1;padding:0 8px;color:#6b5f45;font-size:.9em;text-align:right">gotówka '+m.cash+' zł · BLIK '+m.blik+' zł'+(m.other?' · nieokr. '+m.other+' zł':'')+'</span><span class="val grn">'+m.total+' zł</span></div>';
     });
+    html+='<div class="print-period" style="margin-top:14px">Podział wg formy wpłaty</div>'
+      +'<div class="print-row"><span class="label">Gotówka</span><span class="val grn">'+totCash+' zł</span></div>'
+      +'<div class="print-row"><span class="label">BLIK</span><span class="val grn">'+totBlik+' zł</span></div>'
+      +(totOther?'<div class="print-row"><span class="label">Forma nieokreślona</span><span class="val grn">'+totOther+' zł</span></div>':'');
     html+='<div class="print-row total"><span class="label">SUMA WPŁAT</span><span class="val grn">'+totalAll+' zł</span></div>';
   }
 
@@ -1806,132 +1816,4 @@ function openExtraVisit(){
   document.getElementById('ex-phone').value='';
   document.getElementById('ex-date').value=todayISO();
   document.getElementById('ex-time').value='';
-  document.getElementById('ex-notes').value='';
-  document.getElementById('ex-search').value='';
-  document.getElementById('ex-dd').style.display='none';
-  document.getElementById('extra-overlay').classList.add('open');
-}
-function closeExtraVisit(){
-  document.getElementById('extra-overlay').classList.remove('open');
-}
-function updateExDD(){
-  var q=document.getElementById('ex-search').value.toLowerCase().trim();
-  var dd=document.getElementById('ex-dd');
-  if(!q){dd.style.display='none';return;}
-  var hits=DB.patients.filter(function(p){
-    return p.name.toLowerCase().indexOf(q)>=0||p.phone.indexOf(q)>=0;
-  }).slice(0,5);
-  if(!hits.length){dd.style.display='none';return;}
-  dd.innerHTML='';
-  hits.forEach(function(p){
-    var item=document.createElement('div');
-    item.className='drop-item';
-    item.innerHTML='<strong>'+p.name+'</strong><span>'+p.phone+'</span>';
-    item.addEventListener('click',function(){
-      document.getElementById('ex-name').value=p.name;
-      document.getElementById('ex-phone').value=p.phone;
-      document.getElementById('ex-search').value='';
-      dd.style.display='none';
-    });
-    dd.appendChild(item);
-  });
-  dd.style.display='';
-}
-function saveExtraVisit(){
-  var name=document.getElementById('ex-name').value.trim();
-  var date=document.getElementById('ex-date').value;
-  var time=document.getElementById('ex-time').value;
-  if(!name){showToast('Podaj imię i nazwisko.',true);return;}
-  if(!date){showToast('Podaj datę.',true);return;}
-  if(!time){showToast('Podaj godzinę.',true);return;}
-  // Format time as HH:MM
-  var timeFmt=time.slice(0,5);
-  var key=akey(date,timeFmt);
-  if(DB.appointments[key]){
-    if(!confirm('Ten termin jest już zajęty ('+DB.appointments[key].name+'). Nadpisać?'))return;
-  }
-  DB.appointments[key]={
-    name:name,
-    phone:document.getElementById('ex-phone').value.trim(),
-    notes:document.getElementById('ex-notes').value.trim(),
-    vstatus:'none',
-    paid:false,
-    price:getDefaultPrice(),
-    payMethod:null,
-    movedFrom:null,
-    extra:true
-  };
-  save();closeExtraVisit();
-  // Navigate to that week
-  weekBase=new Date(date+' 00:00');
-  renderSchedule();
-  showToast('Wizyta dodana ✓');
-}
-
-/* ══ INIT ════════════════════════════════════════════════════════ */
-renderSchedule();
-</script>
-
-<!-- ══ MODAL EDYCJA KOSZTU ══ -->
-<div class="overlay" id="cedit-overlay" onclick="closeCEdit()">
-  <div class="modal" onclick="event.stopPropagation()">
-    <div class="modal-handle"></div>
-    <div class="modal-title">Edytuj koszt</div>
-    <div class="modal-sub" id="cedit-sub"></div>
-    <div class="field"><label class="field-label">Nazwa *</label><textarea id="ce-name" placeholder="np. czynsz, supervision..." style="min-height:80px"></textarea></div>
-    <div style="display:flex;gap:10px">
-      <div class="field" style="flex:1"><label class="field-label">Kwota (zł) *</label><input type="number" id="ce-amount" placeholder="0.00" step="0.01" min="0" style="width:100%;background:var(--bg);border:1px solid var(--border);border-radius:10px;color:var(--text);padding:12px 14px;font-size:16px;font-family:inherit;outline:none;-webkit-appearance:none"></div>
-      <div class="field" style="flex:1"><label class="field-label">Data</label><input type="date" id="ce-date"></div>
-    </div>
-    <div class="field"><label class="field-label">Nr faktury (opcjonalnie)</label><input type="text" id="ce-invoice" placeholder="np. FV/2026/04/001"></div>
-    <div class="btn-row">
-      <button class="btn-primary" onclick="saveCEdit()">Zapisz zmiany</button>
-      <button class="btn-ghost" onclick="closeCEdit()">Anuluj</button>
-    </div>
-  </div>
-</div>
-
-<!-- ══ MODAL WIZYTA EXTRA ══ -->
-<div class="overlay" id="extra-overlay" onclick="closeExtraVisit()">
-  <div class="modal" onclick="event.stopPropagation()">
-    <div class="modal-handle"></div>
-    <div class="modal-title">➕ Wizyta poza harmonogramem</div>
-    <div class="modal-sub">Jednorazowa wizyta w dowolnym dniu i godzinie</div>
-
-    <div class="field">
-      <label class="field-label">Szukaj w bazie pacjentów</label>
-      <input type="text" id="ex-search" placeholder="Imię lub numer..." oninput="updateExDD()" autocomplete="off">
-    </div>
-    <div class="dropdown" id="ex-dd" style="display:none"></div>
-
-    <div class="field"><label class="field-label">Imię i nazwisko *</label><input type="text" id="ex-name" placeholder="np. Jan Kowalski" autocomplete="off"></div>
-    <div class="field"><label class="field-label">Nr telefonu</label><input type="tel" id="ex-phone" placeholder="600 123 456" autocomplete="off"></div>
-    <div style="display:flex;gap:10px">
-      <div class="field" style="flex:1"><label class="field-label">Data *</label><input type="date" id="ex-date"></div>
-      <div class="field" style="flex:1"><label class="field-label">Godzina *</label><input type="time" id="ex-time" placeholder="np. 10:00"></div>
-    </div>
-    <div class="field"><label class="field-label">Notatki</label><textarea id="ex-notes" placeholder="Opcjonalnie..."></textarea></div>
-    <div class="btn-row">
-      <button class="btn-primary" onclick="saveExtraVisit()">Zapisz wizytę</button>
-      <button class="btn-ghost" onclick="closeExtraVisit()">Anuluj</button>
-    </div>
-  </div>
-</div>
-
-<!-- ══ MODAL BLOKADA DNIA ══ -->
-<div class="overlay" id="block-overlay" onclick="closeBlockDay()">
-  <div class="modal" onclick="event.stopPropagation()">
-    <div class="modal-handle"></div>
-    <div class="modal-title">🚫 Zablokuj dzień</div>
-    <div class="modal-sub" id="block-sub"></div>
-    <div class="field">
-      <label class="field-label">Powód (opcjonalnie)</label>
-      <input type="text" id="block-reason" placeholder="np. urlop, choroba, szkolenie...">
-    </div>
-    <p style="font-size:12px;color:var(--text2);margin-bottom:4px">Zablokowanie dnia uniemożliwia dodawanie nowych wizyt. Istniejące zapisy pozostają widoczne.</p>
-    <div class="btn-row">
-      <button class="btn-primary" onclick="confirmBlockDay()">🚫 Zablokuj dzień</button>
-      <button class="btn-ghost" onclick="closeBlockDay()">Anuluj</button>
-    </div>
-  </div>
-</di
+  document.getElementB
